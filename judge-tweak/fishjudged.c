@@ -9,7 +9,6 @@
 #include <sys/sysctl.h>
 #include <sys/proc.h>
 #include <mach/mach.h>
-#include <CoreFoundation/CoreFoundation.h>
 
 /* mach_vm_* are exported by libSystem but not declared by the public iOS SDK */
 typedef uint64_t mv_address_t;
@@ -24,7 +23,7 @@ extern kern_return_t mach_vm_protect(vm_map_t target, mv_address_t address, mv_s
 extern kern_return_t mach_vm_write(vm_map_t target, mv_address_t address, vm_offset_t data,
                                    mach_msg_type_number_t data_count);
 
-#define JUDGE_PLIST "/var/mobile/Library/Preferences/org.flos.phira.judgeswitch.plist"
+#define MODE_PATH "/var/mobile/Library/Preferences/fishjudge_mode.txt"
 #define INSN_MISS 0x52800069u     /* mov w9, #3 */
 #define INSN_PERFECT 0x52800009u  /* mov w9, #0 */
 #define INSN_GOOD 0x52800029u     /* mov w9, #1 */
@@ -32,30 +31,11 @@ extern kern_return_t mach_vm_write(vm_map_t target, mv_address_t address, vm_off
 
 static int read_mode(void) {
     int mode = 0;
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
-        NULL, (const UInt8 *)JUDGE_PLIST, strlen(JUDGE_PLIST), false);
-    if (url) {
-        CFReadStreamRef st = CFReadStreamCreateWithFile(NULL, url);
-        if (st) {
-            if (CFReadStreamOpen(st)) {
-                CFPropertyListRef pl = CFPropertyListCreateWithStream(
-                    NULL, st, 0, kCFPropertyListImmutable, NULL, NULL);
-                if (pl) {
-                    if (CFGetTypeID(pl) == CFDictionaryGetTypeID()) {
-                        CFTypeRef v = CFDictionaryGetValue((CFDictionaryRef)pl, CFSTR("mode"));
-                        if (v && CFGetTypeID(v) == CFNumberGetTypeID()) {
-                            int x = 0;
-                            CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &x);
-                            mode = x;
-                        }
-                    }
-                    CFRelease(pl);
-                }
-                CFReadStreamClose(st);
-            }
-            CFRelease(st);
-        }
-        CFRelease(url);
+    FILE *f = fopen(MODE_PATH, "r");
+    if (f) {
+        char buf[16] = {0};
+        if (fgets(buf, sizeof(buf), f)) mode = atoi(buf);
+        fclose(f);
     }
     return (mode >= 0 && mode <= 2) ? mode : 0;
 }
