@@ -15,7 +15,7 @@ echo "dylib built"
 
 # 2) root daemon
 clang -arch arm64 -miphoneos-version-min=14.0 -isysroot "$SDK" -O2 \
-      -framework CoreFoundation -framework Security -lproc \
+      -framework CoreFoundation -framework Security \
       -o out/libexec/fishjudged judge-tweak/fishjudged.c
 echo "daemon built: $(ls -l out/libexec/fishjudged | awk '{print $5}') bytes"
 
