@@ -6,6 +6,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/proc.h>
 #include <mach/mach.h>
@@ -108,8 +110,24 @@ static int patch_task(mach_port_t task, uint32_t new_insn) {
     return patched;
 }
 
+static void daemonize(void) {
+    pid_t pid = fork();
+    if (pid < 0) exit(1);
+    if (pid > 0) exit(0);
+    setsid();
+    pid = fork();
+    if (pid < 0) exit(1);
+    if (pid > 0) exit(0);
+    chdir("/");
+    int fd = open("/var/jb/var/log/fishjudged.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+    int nul = open("/dev/null", O_RDONLY);
+    if (nul >= 0) { dup2(nul, 0); if (nul > 0) close(nul); }
+}
+
 int main(void) {
     signal(SIGCHLD, SIG_IGN);
+    daemonize();
     int last_pid = -1, last_mode = -1;
     for (;;) {
         int mode = read_mode();
