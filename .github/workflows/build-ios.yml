@@ -25,6 +25,7 @@ jobs:
 
       - name: Build app (unsigned)
         run: |
+          set -euo pipefail
           xcodebuild -project phira.xcodeproj \
             -scheme phira \
             -configuration Release \
@@ -37,7 +38,9 @@ jobs:
 
       - name: Package IPA
         run: |
+          set -euo pipefail
           APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          test -f "$APP/Info.plist" || { echo "app bundle has no Info.plist"; exit 1; }
           echo "app=$APP"
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
