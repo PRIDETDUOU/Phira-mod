@@ -1,0 +1,49 @@
+name: build-ios
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Add iOS target
+        run: |
+          rustup toolchain install nightly-2026-01-01 --profile minimal --no-self-update || rustup toolchain install nightly --profile minimal
+          rustup target add aarch64-apple-ios --toolchain nightly-2026-01-01 || rustup target add aarch64-apple-ios --toolchain nightly
+
+      - name: Build app (unsigned)
+        run: |
+          xcodebuild -project phira.xcodeproj \
+            -scheme phira \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tail -80
+
+      - name: Package IPA
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)
+          echo "app=$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qr phira-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phira-ipa
+          path: out/phira-unsigned.ipa
