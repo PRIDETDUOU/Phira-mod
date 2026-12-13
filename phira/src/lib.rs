@@ -386,11 +386,13 @@ fn build_global_window_conf() -> Conf {
 
 #[no_mangle]
 pub extern "C" fn quad_main() {
+    eprintln!("PROBE quad_main enter");
     macroquad::Window::from_config(build_global_window_conf(), async {
         if let Err(err) = the_main().await {
             error!(?err, "global error");
         }
     });
+    eprintln!("PROBE from_config returned");
     cleanup_audio();
 }
 
