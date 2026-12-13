@@ -5,6 +5,7 @@
 #import <mach/mach.h>
 #import <mach-o/dyld.h>
 #import <sys/mman.h>
+#import <libkern/OSCacheControl.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -44,7 +45,7 @@ static void apply_mode(uintptr_t base, int mode) {
                                  VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
     if (kr != KERN_SUCCESS) return;
     *(volatile uint32_t *)addr = insn;
-    __builtin___clear_cache((char *)addr, (char *)addr + 8);
+    sys_icache_invalidate((void *)addr, 8);
     vm_protect(mach_task_self(), (vm_address_t)page, 0x4000, 0, VM_PROT_READ | VM_PROT_EXECUTE);
 }
 
