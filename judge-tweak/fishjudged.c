@@ -134,9 +134,18 @@ int main(void) {
         int pid = find_pid();
         if (pid > 0 && (pid != last_pid || mode != last_mode)) {
             mach_port_t task = MACH_PORT_NULL;
-            if (task_for_pid(mach_task_self(), pid, &task) == KERN_SUCCESS) {
+            kern_return_t tkr = task_for_pid(mach_task_self(), pid, &task);
+            if (tkr != KERN_SUCCESS) {
+                printf("fishjudged: task_for_pid(%d) failed kr=%d\n", pid, (int)tkr);
+                fflush(stdout);
+                usleep(2000000);
+            }
+            if (tkr == KERN_SUCCESS) {
                 uint32_t insn = (mode == 1) ? INSN_PERFECT : (mode == 2 ? INSN_GOOD : INSN_MISS);
-                if (patch_task(task, insn)) {
+                int ok = patch_task(task, insn);
+                printf("fishjudged: pid=%d mode=%d patched=%d\n", pid, mode, ok);
+                fflush(stdout);
+                if (ok) {
                     last_pid = pid;
                     last_mode = mode;
                 }
