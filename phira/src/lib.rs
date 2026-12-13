@@ -194,6 +194,7 @@ mod dir {
 }
 
 async fn the_main() -> Result<()> {
+    eprintln!("PROBE: the_main enter");
     #[cfg(target_env = "ohos")]
     {
         *DATA_PATH.lock().unwrap() = Some("/data/storage/el2/base".to_owned());
@@ -202,6 +203,7 @@ async fn the_main() -> Result<()> {
     };
 
     init_assets();
+    eprintln!("PROBE: init_assets done");
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
@@ -220,13 +222,18 @@ async fn the_main() -> Result<()> {
         *CACHE_DIR.lock().unwrap() = Some("Caches".to_owned());
     }
 
+    eprintln!("PROBE: before dir::root");
     let dir = dir::root()?;
+    eprintln!("PROBE: dir::root ok = {dir}");
     log::register_with_dir(std::path::Path::new(&dir).join("logs"));
+    eprintln!("PROBE: logger registered");
     let mut data: Data = std::fs::read_to_string(format!("{dir}/data.json"))
         .map_err(anyhow::Error::new)
         .and_then(|s| Ok(serde_json::from_str(&s)?))
         .unwrap_or_default();
+    eprintln!("PROBE: data.json parsed, calling data.init");
     data.init().await?;
+    eprintln!("PROBE: data.init done");
     set_data(data);
     sync_data();
     save_data()?;
