@@ -13,6 +13,12 @@ clang -arch arm64 -miphoneos-version-min=14.0 -isysroot "$SDK" -O2 \
       -o out/DynamicLibraries/PhiraJudge.dylib judge-tweak/judge.m
 echo "dylib built"
 
+# 1b) persistent Phigros tweak dylib (injected by ellekit libinjector)
+clang -arch arm64 -miphoneos-version-min=14.0 -isysroot "$SDK" -O2 \
+      -dynamiclib -o out/DynamicLibraries/PhigrosJudge.dylib judge-tweak/PhigrosJudge.m
+cp judge-tweak/PhigrosJudge.plist out/DynamicLibraries/PhigrosJudge.plist
+echo "Phigros dylib built"
+
 # 2) root daemon
 clang -arch arm64 -miphoneos-version-min=14.0 -isysroot "$SDK" -O2 \
       -framework CoreFoundation -framework Security \
