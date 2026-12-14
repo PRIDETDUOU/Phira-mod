@@ -158,7 +158,9 @@ static int resolve_and_hook(void) {
 
     void *dom = domain_get();
     size_t n = 0;
+    if (!dom) return 0;
     void **arr = (void **)get_assemblies(dom, &n);
+    if (!arr || n == 0) return 0;
     void *score_cls = NULL;
     void *transform_cls = NULL;
     for (size_t i = 0; i < n; i++) {
@@ -231,7 +233,19 @@ static int resolve_and_hook(void) {
     return 1;
 }
 
+static void *phigros_judge_thread(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 240; i++) {
+        if (resolve_and_hook()) return NULL;
+        usleep(250000);
+    }
+    fprintf(stderr, "[PhigrosJudge] giving up after retries\n");
+    return NULL;
+}
+
 __attribute__((constructor))
 static void phigros_judge_init(void) {
-    resolve_and_hook();
+    pthread_t th;
+    if (pthread_create(&th, NULL, phigros_judge_thread, NULL) == 0)
+        pthread_detach(th);
 }
