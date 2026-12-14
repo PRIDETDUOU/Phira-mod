@@ -1,0 +1,236 @@
+// PhigrosJudge.dylib — native persistent hook for Phigros (iOS)
+// Loaded by ellekit libinjector into games.Pigeon.Phigros.
+// Reads mode from /var/mobile/Library/Preferences/fishjudge_mode.txt:
+//   0 = original Miss (calls trampoline to original code)
+//   1 = Miss -> PERFECT (with hit position projected onto judge line)
+//   2 = Miss -> GOOD    (same)
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <unistd.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <mach/mach.h>
+#include <mach-o/dyld.h>
+#include <sys/mman.h>
+
+#define MODE_PATH "/var/mobile/Library/Preferences/fishjudge_mode.txt"
+
+typedef struct { float x, y, z; } Vec3;
+
+typedef void* (*fn_domain_get)(void);
+typedef void* (*fn_get_assemblies)(void*, size_t*);
+typedef void* (*fn_assembly_get_image)(void*);
+typedef void* (*fn_class_from_name)(void*, const char*, const char*);
+typedef void* (*fn_class_get_method)(void*, const char*, int);
+typedef void* (*fn_get_transform)(void*, void*);
+typedef Vec3  (*fn_get_vec)(void*, void*);
+typedef void  (*fn_miss_t)(void*, void*, float);
+typedef void  (*fn_judge_t)(void*, int, float, float, float, float, float, void*);
+
+static void *g_miss, *g_good, *g_perfect;
+static fn_get_transform g_get_transform;
+static fn_get_vec g_get_position;
+static fn_get_vec g_get_right;
+static fn_miss_t g_trampoline;
+static unsigned char g_orig[16];
+static volatile int g_hook_ok = 0;
+
+extern void sys_icache_invalidate(void*, size_t);
+
+static int read_mode(void) {
+    FILE *f = fopen(MODE_PATH, "r");
+    if (!f) return 0;
+    int c = fgetc(f);
+    fclose(f);
+    if (c < '0' || c > '2') return 0;
+    return c - '0';
+}
+
+static void *find_control(void *self, float noteCode, void **out_judge) {
+    *out_judge = NULL;
+    if (!self) return NULL;
+    void *prog = *(void **)((char *)self + 0x90);
+    if (!prog) return NULL;
+    void *judge = *(void **)((char *)prog + 0x30);
+    if (!judge) return NULL;
+    void *num = *(void **)((char *)judge + 0x90);
+    if (!num) return NULL;
+    struct { size_t list_off, note_off, judge_off; } lists[4] = {
+        {0x38, 0x40, 0x38}, // click
+        {0x40, 0x38, 0x40}, // drag
+        {0x48, 0x38, 0x40}, // hold
+        {0x50, 0x38, 0x40}  // flick
+    };
+    for (int li = 0; li < 4; li++) {
+        void *list = *(void **)((char *)num + lists[li].list_off);
+        if (!list) continue;
+        void *items = *(void **)((char *)list + 0x10);
+        int size = *(int *)((char *)list + 0x18);
+        if (!items || size <= 0 || size > 100000) continue;
+        for (int j = 0; j < size; j++) {
+            void *ctrl = *(void **)((char *)items + 0x20 + (size_t)j * 8);
+            if (!ctrl) continue;
+            void *note = *(void **)((char *)ctrl + lists[li].note_off);
+            if (!note) continue;
+            float code = *(float *)((char *)note + 0x38);
+            if (fabsf(code - noteCode) < 0.001f) {
+                *out_judge = *(void **)((char *)ctrl + lists[li].judge_off);
+                return ctrl;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void miss_hook(void *self, float noteCode) {
+    int mode = read_mode();
+    if (mode != 1 && mode != 2) {
+        if (g_trampoline) g_trampoline(self, NULL, noteCode);
+        return;
+    }
+    void *judge = NULL;
+    void *ctrl = find_control(self, noteCode, &judge);
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    if (ctrl) {
+        void *tr = g_get_transform(ctrl, NULL);
+        if (tr) {
+            Vec3 p = g_get_position(tr, NULL);
+            px = p.x; py = p.y; pz = p.z;
+        }
+        if (judge) {
+            void *jtr = g_get_transform(judge, NULL);
+            if (jtr) {
+                Vec3 lp = g_get_position(jtr, NULL);
+                Vec3 lr = g_get_right ? g_get_right(jtr, NULL) : (Vec3){1.0f, 0.0f, 0.0f};
+                float vx = px - lp.x, vy = py - lp.y, vz = pz - lp.z;
+                float den = lr.x * lr.x + lr.y * lr.y + lr.z * lr.z;
+                if (den > 1e-9f) {
+                    float t = (vx * lr.x + vy * lr.y + vz * lr.z) / den;
+                    px = lp.x + lr.x * t;
+                    py = lp.y + lr.y * t;
+                    pz = lp.z + lr.z * t;
+                }
+            }
+        }
+    }
+    if (mode == 1) {
+        ((fn_judge_t)g_perfect)(self, 0, noteCode, 0.0f, px, py, pz, NULL);
+    } else {
+        ((fn_judge_t)g_good)(self, 0, noteCode, 0.0f, px, py, pz, NULL);
+    }
+}
+
+static void *resolve_symbol(void *h, const char *name) {
+    void *p = dlsym(h, name);
+    if (!p) {
+        fprintf(stderr, "[PhigrosJudge] missing symbol %s\n", name);
+    }
+    return p;
+}
+
+static int resolve_and_hook(void) {
+    void *unity_handle = NULL;
+    uintptr_t unity_base = 0;
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, "UnityFramework")) {
+            unity_base = (uintptr_t)_dyld_get_image_header(i);
+            unity_handle = dlopen(name, RTLD_LAZY | RTLD_NOLOAD);
+            if (!unity_handle) unity_handle = dlopen(name, RTLD_LAZY);
+            break;
+        }
+    }
+    if (!unity_handle || !unity_base) {
+        fprintf(stderr, "[PhigrosJudge] UnityFramework image not found\n");
+        return 0;
+    }
+    fn_domain_get domain_get = (fn_domain_get)resolve_symbol(unity_handle, "il2cpp_domain_get");
+    fn_get_assemblies get_assemblies = (fn_get_assemblies)resolve_symbol(unity_handle, "il2cpp_domain_get_assemblies");
+    fn_assembly_get_image assembly_get_image = (fn_assembly_get_image)resolve_symbol(unity_handle, "il2cpp_assembly_get_image");
+    fn_class_from_name class_from_name = (fn_class_from_name)resolve_symbol(unity_handle, "il2cpp_class_from_name");
+    fn_class_get_method class_get_method = (fn_class_get_method)resolve_symbol(unity_handle, "il2cpp_class_get_method_from_name");
+    if (!domain_get || !get_assemblies || !assembly_get_image || !class_from_name || !class_get_method) return 0;
+
+    void *dom = domain_get();
+    size_t n = 0;
+    void **arr = (void **)get_assemblies(dom, &n);
+    void *score_cls = NULL;
+    void *transform_cls = NULL;
+    for (size_t i = 0; i < n; i++) {
+        void *img = assembly_get_image(arr[i]);
+        if (!score_cls) {
+            void *k = class_from_name(img, "", "ScoreControl");
+            if (k) score_cls = k;
+        }
+        if (!transform_cls) {
+            void *k = class_from_name(img, "UnityEngine", "Transform");
+            if (k) transform_cls = k;
+        }
+    }
+    if (!score_cls) {
+        fprintf(stderr, "[PhigrosJudge] ScoreControl not found\n");
+        return 0;
+    }
+    void *mi = class_get_method(score_cls, "Miss", 1);
+    if (mi) g_miss = *(void **)mi;
+    mi = class_get_method(score_cls, "Good", 4);
+    if (mi) g_good = *(void **)mi;
+    mi = class_get_method(score_cls, "Perfect", 4);
+    if (mi) g_perfect = *(void **)mi;
+    if (!g_miss || !g_good || !g_perfect) {
+        fprintf(stderr, "[PhigrosJudge] ScoreControl methods missing\n");
+        return 0;
+    }
+    if (transform_cls) {
+        void *ti = class_get_method(transform_cls, "get_right", 0);
+        if (ti) g_get_right = (fn_get_vec)(*(void **)ti);
+        ti = class_get_method(transform_cls, "get_position", 0);
+        if (ti) g_get_position = (fn_get_vec)(*(void **)ti);
+    }
+    g_get_transform = (fn_get_transform)(unity_base + 0x3975238);
+    if (!g_get_position) g_get_position = (fn_get_vec)(unity_base + 0x3987de8);
+    if (!g_get_transform || !g_get_position) {
+        fprintf(stderr, "[PhigrosJudge] transform getters missing\n");
+        return 0;
+    }
+
+    memcpy(g_orig, g_miss, 16);
+    void *mem = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem != MAP_FAILED) {
+        memcpy(mem, g_orig, 16);
+        uint32_t *ins = (uint32_t *)((char *)mem + 16);
+        ins[0] = 0x58000050u; // ldr x16, #8
+        ins[1] = 0xD61F0200u; // br x16
+        *(uint64_t *)((char *)mem + 24) = (uint64_t)((uintptr_t)g_miss + 16);
+        mprotect(mem, 4096, PROT_READ | PROT_EXEC);
+        sys_icache_invalidate(mem, 32);
+        g_trampoline = (fn_miss_t)mem;
+    }
+
+    uintptr_t page = ((uintptr_t)g_miss) & ~(uintptr_t)0xfff;
+    size_t pagesize = 0x2000;
+    kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)page, pagesize,
+                                  FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+    if (kr != KERN_SUCCESS) {
+        fprintf(stderr, "[PhigrosJudge] vm_protect RW failed %d\n", kr);
+        return 0;
+    }
+    uint32_t patch[2] = {0x58000050u, 0xD61F0200u};
+    memcpy(g_miss, patch, 8);
+    *(uint64_t *)((char *)g_miss + 8) = (uint64_t)(uintptr_t)miss_hook;
+    sys_icache_invalidate(g_miss, 16);
+    vm_protect(mach_task_self(), (vm_address_t)page, pagesize,
+               FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+    g_hook_ok = 1;
+    fprintf(stderr, "[PhigrosJudge] hook installed miss=%p good=%p perfect=%p\n", g_miss, g_good, g_perfect);
+    return 1;
+}
+
+__attribute__((constructor))
+static void phigros_judge_init(void) {
+    resolve_and_hook();
+}
