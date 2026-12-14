@@ -13,6 +13,7 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <mach/mach.h>
+#include <mach/vm_page_size.h>
 #include <mach-o/dyld.h>
 #include <sys/mman.h>
 
@@ -199,20 +200,20 @@ static int resolve_and_hook(void) {
     }
 
     memcpy(g_orig, g_miss, 16);
-    void *mem = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void *mem = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (mem != MAP_FAILED) {
         memcpy(mem, g_orig, 16);
         uint32_t *ins = (uint32_t *)((char *)mem + 16);
         ins[0] = 0x58000050u; // ldr x16, #8
         ins[1] = 0xD61F0200u; // br x16
         *(uint64_t *)((char *)mem + 24) = (uint64_t)((uintptr_t)g_miss + 16);
-        mprotect(mem, 4096, PROT_READ | PROT_EXEC);
         sys_icache_invalidate(mem, 32);
         g_trampoline = (fn_miss_t)mem;
     }
 
-    uintptr_t page = ((uintptr_t)g_miss) & ~(uintptr_t)0xfff;
-    size_t pagesize = 0x2000;
+    uintptr_t page = ((uintptr_t)g_miss) & ~(uintptr_t)(vm_page_size - 1);
+    size_t pagesize = vm_page_size;
     kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)page, pagesize,
                                   FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
     if (kr != KERN_SUCCESS) {
