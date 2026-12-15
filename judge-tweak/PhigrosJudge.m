@@ -1,9 +1,10 @@
 // PhigrosJudge.dylib — native persistent hook for Phigros (iOS)
 // Loaded by ellekit libinjector into games.Pigeon.Phigros.
 // Reads mode from /var/mobile/Library/Preferences/fishjudge_mode.txt:
-//   0 = original Miss (calls trampoline to original code)
+//   0 = original
 //   1 = Miss -> PERFECT (with hit position projected onto judge line)
 //   2 = Miss -> GOOD    (same)
+//   3 = Good -> PERFECT
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,8 +38,10 @@ static fn_get_vec g_get_position;
 static fn_get_vec g_get_right;
 static fn_miss_t g_trampoline;
 static unsigned char g_orig[16];
+static unsigned char g_good_orig[16];
 static volatile int g_hook_ok = 0;
 static volatile int g_patched = 0;
+static volatile int g_good_patched = 0;
 
 extern void sys_icache_invalidate(void*, size_t);
 
@@ -47,7 +50,7 @@ static int read_mode(void) {
     if (!f) return 0;
     int c = fgetc(f);
     fclose(f);
-    if (c < '0' || c > '2') return 0;
+    if (c < '0' || c > '3') return 0;
     return c - '0';
 }
 
@@ -124,6 +127,11 @@ static void miss_hook(void *self, float noteCode) {
     } else {
         ((fn_judge_t)g_good)(self, 0, noteCode, 0.0f, px, py, pz, NULL);
     }
+}
+
+static void good_hook(void *self, int isHold, float noteCode, float judgeTime,
+                       float x, float y, float z, void *mi) {
+    ((fn_judge_t)g_perfect)(self, isHold, noteCode, judgeTime, x, y, z, mi);
 }
 
 static void *resolve_symbol(void *h, const char *name) {
@@ -204,6 +212,7 @@ static int resolve_and_hook(void) {
     }
 
     memcpy(g_orig, g_miss, 16);
+    memcpy(g_good_orig, g_good, 16);
     g_hook_ok = 1;
     fprintf(stderr, "[PhigrosJudge] resolved miss=%p good=%p perfect=%p\n", g_miss, g_good, g_perfect);
     return 1;
@@ -225,15 +234,16 @@ static void write_code_bytes(void *addr, const void *src, size_t len) {
                FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
 }
 
-static void set_patch(int on) {
-    if (!g_hook_ok || on == g_patched) return;
+static void write_jump_patch(void *addr, const unsigned char *orig, void *target,
+                            volatile int *state, int on, const char *name) {
+    if (!g_hook_ok || on == *state) return;
     unsigned char code[16];
     uint32_t patch[2] = {0x58000050u, 0xD61F0200u}; // ldr x16,#8; br x16
     memcpy(code, patch, 8);
-    *(uint64_t *)(code + 8) = (uint64_t)(uintptr_t)miss_hook;
-    write_code_bytes(g_miss, on ? code : g_orig, 16);
-    g_patched = on;
-    fprintf(stderr, "[PhigrosJudge] patch=%d\n", on);
+    *(uint64_t *)(code + 8) = (uint64_t)(uintptr_t)target;
+    write_code_bytes(addr, on ? code : orig, 16);
+    *state = on;
+    fprintf(stderr, "[PhigrosJudge] %s patch=%d\n", name, on);
 }
 
 static void *phigros_judge_thread(void *arg) {
@@ -252,7 +262,12 @@ static void *phigros_judge_thread(void *arg) {
        is exactly the unmodified game (no trampoline call at all). */
     for (;;) {
         int m = read_mode();
-        set_patch(m == 1 || m == 2);
+        int miss_on = (m == 1 || m == 2);
+        int good_on = (m == 3);
+        if (!miss_on) write_jump_patch(g_miss, g_orig, (void *)miss_hook, &g_patched, 0, "miss");
+        if (!good_on) write_jump_patch(g_good, g_good_orig, (void *)good_hook, &g_good_patched, 0, "good");
+        if (miss_on) write_jump_patch(g_miss, g_orig, (void *)miss_hook, &g_patched, 1, "miss");
+        if (good_on) write_jump_patch(g_good, g_good_orig, (void *)good_hook, &g_good_patched, 1, "good");
         usleep(200000);
     }
     return NULL;
