@@ -40,9 +40,12 @@ static fn_get_vec g_get_right;
 static fn_miss_t g_trampoline;
 static unsigned char g_orig[16];
 static unsigned char g_good_orig[16];
+static unsigned char g_hold_orig[4];
+static void *g_hold_site;
 static volatile int g_hook_ok = 0;
 static volatile int g_patched = 0;
 static volatile int g_good_patched = 0;
+static volatile int g_hold_patched = 0;
 
 extern void sys_icache_invalidate(void*, size_t);
 
@@ -174,11 +177,16 @@ static int resolve_and_hook(void) {
     if (!arr || n == 0) return 0;
     void *score_cls = NULL;
     void *transform_cls = NULL;
+    void *hold_cls = NULL;
     for (size_t i = 0; i < n; i++) {
         void *img = assembly_get_image(arr[i]);
         if (!score_cls) {
             void *k = class_from_name(img, "", "ScoreControl");
             if (k) score_cls = k;
+        }
+        if (!hold_cls) {
+            void *k = class_from_name(img, "", "HoldControl");
+            if (k) hold_cls = k;
         }
         if (!transform_cls) {
             void *k = class_from_name(img, "UnityEngine", "Transform");
@@ -198,6 +206,20 @@ static int resolve_and_hook(void) {
     if (!g_miss || !g_good || !g_perfect) {
         fprintf(stderr, "[PhigrosJudge] ScoreControl methods missing\n");
         return 0;
+    }
+    if (hold_cls) {
+        void *hmi = class_get_method(hold_cls, "Judge", 0);
+        if (hmi) {
+            void *hold_fn = *(void **)hmi;
+            void *site = (void *)((char *)hold_fn + 0x1a4);
+            if (*(uint32_t *)site == 0x52800028u) {
+                g_hold_site = site;
+                memcpy(g_hold_orig, site, 4);
+                fprintf(stderr, "[PhigrosJudge] hold judge=%p site=%p\\n", hold_fn, site);
+            } else {
+                fprintf(stderr, "[PhigrosJudge] hold site unexpected %08x\\n", *(uint32_t *)site);
+            }
+        }
     }
     if (transform_cls) {
         void *ti = class_get_method(transform_cls, "get_right", 0);
@@ -247,6 +269,15 @@ static void write_jump_patch(void *addr, const unsigned char *orig, void *target
     fprintf(stderr, "[PhigrosJudge] %s patch=%d\n", name, on);
 }
 
+static void write_hold_patch(int on) {
+    if (!g_hook_ok || !g_hold_site) return;
+    if (on == g_hold_patched) return;
+    const unsigned char br[4] = {0xcb, 0xff, 0xff, 0x17}; // b 0x15911c4 (from +0x1a4)
+    write_code_bytes(g_hold_site, on ? br : g_hold_orig, 4);
+    g_hold_patched = on;
+    fprintf(stderr, "[PhigrosJudge] hold patch=%d\n", on);
+}
+
 static void *phigros_judge_thread(void *arg) {
     (void)arg;
     /* Give il2cpp time to finish initializing before touching its APIs. */
@@ -267,8 +298,10 @@ static void *phigros_judge_thread(void *arg) {
         int good_on = (m == 3 || m == 4);
         if (!miss_on) write_jump_patch(g_miss, g_orig, (void *)miss_hook, &g_patched, 0, "miss");
         if (!good_on) write_jump_patch(g_good, g_good_orig, (void *)good_hook, &g_good_patched, 0, "good");
+        if (!good_on) write_hold_patch(0);
         if (miss_on) write_jump_patch(g_miss, g_orig, (void *)miss_hook, &g_patched, 1, "miss");
         if (good_on) write_jump_patch(g_good, g_good_orig, (void *)good_hook, &g_good_patched, 1, "good");
+        if (good_on) write_hold_patch(1);
         usleep(200000);
     }
     return NULL;
