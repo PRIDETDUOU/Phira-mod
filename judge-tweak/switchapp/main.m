@@ -42,7 +42,7 @@ static void writeMode(int m) {
     self.view.backgroundColor = [UIColor colorWithWhite:0.09 alpha:1.0];
 
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 90, self.view.bounds.size.width, 44)];
-    title.text = @"Phira 判定开关";
+    title.text = @"判定开关";
     title.textColor = [UIColor whiteColor];
     title.font = [UIFont boldSystemFontOfSize:30];
     title.textAlignment = NSTextAlignmentCenter;
@@ -63,7 +63,7 @@ static void writeMode(int m) {
     hint.textColor = [UIColor grayColor];
     hint.font = [UIFont systemFontOfSize:15];
     hint.textAlignment = NSTextAlignmentCenter;
-    hint.text = @"选完直接回 Phira 即可生效（守护进程每 0.5 秒同步一次）。\n需要 Phira 正在运行才看得见效果。";
+    hint.text = @"选完直接回游戏即可生效（Phigros 每 0.2 秒同步一次，Phira 每 0.5 秒同步一次）。\n需要游戏正在运行才看得见效果。";
     [self.view addSubview:hint];
 
     [self refresh];
