@@ -10,7 +10,7 @@ static int readMode(void) {
                                             encoding:NSUTF8StringEncoding
                                                error:NULL];
     int m = s ? s.intValue : 0;
-    return (m >= 0 && m <= 3) ? m : 0;
+    return (m >= 0 && m <= 4) ? m : 0;
 }
 
 static void writeMode(int m) {
@@ -58,8 +58,9 @@ static void writeMode(int m) {
     [self.view addSubview:[self buttonWithTitle:@"Miss → PERFECT" action:@selector(perfect:) y:320]];
     [self.view addSubview:[self buttonWithTitle:@"Miss → GOOD" action:@selector(good:) y:410]];
     [self.view addSubview:[self buttonWithTitle:@"Good → PERFECT" action:@selector(good2perfect:) y:500]];
+    [self.view addSubview:[self buttonWithTitle:@"Miss+Good → PERFECT" action:@selector(allperfect:) y:590]];
 
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(30, 610, self.view.bounds.size.width - 60, 80)];
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(30, 700, self.view.bounds.size.width - 60, 80)];
     hint.numberOfLines = 0;
     hint.textColor = [UIColor grayColor];
     hint.font = [UIFont systemFontOfSize:15];
@@ -76,6 +77,7 @@ static void writeMode(int m) {
     if (m == 1) st = @"当前：Miss → PERFECT";
     else if (m == 2) st = @"当前：Miss → GOOD";
     else if (m == 3) st = @"当前：Good → PERFECT";
+    else if (m == 4) st = @"当前：Miss+Good → PERFECT";
     self.status.text = st;
 }
 
@@ -83,6 +85,7 @@ static void writeMode(int m) {
 - (void)perfect:(id)s { writeMode(1); [self refresh]; }
 - (void)good:(id)s { writeMode(2); [self refresh]; }
 - (void)good2perfect:(id)s { writeMode(3); [self refresh]; }
+- (void)allperfect:(id)s { writeMode(4); [self refresh]; }
 
 @end
 
