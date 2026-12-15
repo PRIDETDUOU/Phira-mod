@@ -235,9 +235,11 @@ static int resolve_and_hook(void) {
 
 static void *phigros_judge_thread(void *arg) {
     (void)arg;
-    for (int i = 0; i < 240; i++) {
+    /* Give il2cpp time to finish initializing before touching its APIs. */
+    sleep(5);
+    for (int i = 0; i < 120; i++) {
         if (resolve_and_hook()) return NULL;
-        usleep(250000);
+        usleep(500000);
     }
     fprintf(stderr, "[PhigrosJudge] giving up after retries\n");
     return NULL;
