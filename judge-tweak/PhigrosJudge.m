@@ -5,6 +5,7 @@
 //   1 = Miss -> PERFECT (with hit position projected onto judge line)
 //   2 = Miss -> GOOD    (same)
 //   3 = Good -> PERFECT
+//   4 = Miss -> PERFECT + Good -> PERFECT
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,7 +51,7 @@ static int read_mode(void) {
     if (!f) return 0;
     int c = fgetc(f);
     fclose(f);
-    if (c < '0' || c > '3') return 0;
+    if (c < '0' || c > '4') return 0;
     return c - '0';
 }
 
@@ -92,7 +93,7 @@ static void *find_control(void *self, float noteCode, void **out_judge) {
 
 static void miss_hook(void *self, float noteCode) {
     int mode = read_mode();
-    if (mode != 1 && mode != 2) {
+    if (mode != 1 && mode != 2 && mode != 4) {
         /* Patch is normally restored to original code while mode==0.
            In the tiny switch-off race, do nothing rather than crash. */
         return;
@@ -122,7 +123,7 @@ static void miss_hook(void *self, float noteCode) {
             }
         }
     }
-    if (mode == 1) {
+    if (mode == 1 || mode == 4) {
         ((fn_judge_t)g_perfect)(self, 0, noteCode, 0.0f, px, py, pz, NULL);
     } else {
         ((fn_judge_t)g_good)(self, 0, noteCode, 0.0f, px, py, pz, NULL);
@@ -262,8 +263,8 @@ static void *phigros_judge_thread(void *arg) {
        is exactly the unmodified game (no trampoline call at all). */
     for (;;) {
         int m = read_mode();
-        int miss_on = (m == 1 || m == 2);
-        int good_on = (m == 3);
+        int miss_on = (m == 1 || m == 2 || m == 4);
+        int good_on = (m == 3 || m == 4);
         if (!miss_on) write_jump_patch(g_miss, g_orig, (void *)miss_hook, &g_patched, 0, "miss");
         if (!good_on) write_jump_patch(g_good, g_good_orig, (void *)good_hook, &g_good_patched, 0, "good");
         if (miss_on) write_jump_patch(g_miss, g_orig, (void *)miss_hook, &g_patched, 1, "miss");
