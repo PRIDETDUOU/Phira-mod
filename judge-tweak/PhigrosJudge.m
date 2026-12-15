@@ -38,6 +38,7 @@ static fn_get_vec g_get_right;
 static fn_miss_t g_trampoline;
 static unsigned char g_orig[16];
 static volatile int g_hook_ok = 0;
+static volatile int g_patched = 0;
 
 extern void sys_icache_invalidate(void*, size_t);
 
@@ -89,7 +90,8 @@ static void *find_control(void *self, float noteCode, void **out_judge) {
 static void miss_hook(void *self, float noteCode) {
     int mode = read_mode();
     if (mode != 1 && mode != 2) {
-        if (g_trampoline) g_trampoline(self, NULL, noteCode);
+        /* Patch is normally restored to original code while mode==0.
+           In the tiny switch-off race, do nothing rather than crash. */
         return;
     }
     void *judge = NULL;
@@ -202,35 +204,36 @@ static int resolve_and_hook(void) {
     }
 
     memcpy(g_orig, g_miss, 16);
-    void *mem = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC,
-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (mem != MAP_FAILED) {
-        memcpy(mem, g_orig, 16);
-        uint32_t *ins = (uint32_t *)((char *)mem + 16);
-        ins[0] = 0x58000050u; // ldr x16, #8
-        ins[1] = 0xD61F0200u; // br x16
-        *(uint64_t *)((char *)mem + 24) = (uint64_t)((uintptr_t)g_miss + 16);
-        sys_icache_invalidate(mem, 32);
-        g_trampoline = (fn_miss_t)mem;
-    }
+    g_hook_ok = 1;
+    fprintf(stderr, "[PhigrosJudge] resolved miss=%p good=%p perfect=%p\n", g_miss, g_good, g_perfect);
+    return 1;
+}
 
-    uintptr_t page = ((uintptr_t)g_miss) & ~(uintptr_t)(vm_page_size - 1);
-    size_t pagesize = vm_page_size;
+static void write_code_bytes(void *addr, const void *src, size_t len) {
+    uintptr_t page = ((uintptr_t)addr) & ~(uintptr_t)(vm_page_size - 1);
+    uintptr_t end = ((uintptr_t)addr + len + vm_page_size - 1) & ~(uintptr_t)(vm_page_size - 1);
+    size_t pagesize = (size_t)(end - page);
     kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)page, pagesize,
                                   FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
     if (kr != KERN_SUCCESS) {
         fprintf(stderr, "[PhigrosJudge] vm_protect RW failed %d\n", kr);
-        return 0;
+        return;
     }
-    uint32_t patch[2] = {0x58000050u, 0xD61F0200u};
-    memcpy(g_miss, patch, 8);
-    *(uint64_t *)((char *)g_miss + 8) = (uint64_t)(uintptr_t)miss_hook;
-    sys_icache_invalidate(g_miss, 16);
+    memcpy(addr, src, len);
+    sys_icache_invalidate(addr, len);
     vm_protect(mach_task_self(), (vm_address_t)page, pagesize,
                FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
-    g_hook_ok = 1;
-    fprintf(stderr, "[PhigrosJudge] hook installed miss=%p good=%p perfect=%p\n", g_miss, g_good, g_perfect);
-    return 1;
+}
+
+static void set_patch(int on) {
+    if (!g_hook_ok || on == g_patched) return;
+    unsigned char code[16];
+    uint32_t patch[2] = {0x58000050u, 0xD61F0200u}; // ldr x16,#8; br x16
+    memcpy(code, patch, 8);
+    *(uint64_t *)(code + 8) = (uint64_t)(uintptr_t)miss_hook;
+    write_code_bytes(g_miss, on ? code : g_orig, 16);
+    g_patched = on;
+    fprintf(stderr, "[PhigrosJudge] patch=%d\n", on);
 }
 
 static void *phigros_judge_thread(void *arg) {
@@ -238,10 +241,20 @@ static void *phigros_judge_thread(void *arg) {
     /* Give il2cpp time to finish initializing before touching its APIs. */
     sleep(5);
     for (int i = 0; i < 120; i++) {
-        if (resolve_and_hook()) return NULL;
+        if (resolve_and_hook()) break;
         usleep(500000);
     }
-    fprintf(stderr, "[PhigrosJudge] giving up after retries\n");
+    if (!g_hook_ok) {
+        fprintf(stderr, "[PhigrosJudge] giving up after retries\n");
+        return NULL;
+    }
+    /* Poll mode; keep original code untouched while mode==0 so switching off
+       is exactly the unmodified game (no trampoline call at all). */
+    for (;;) {
+        int m = read_mode();
+        set_patch(m == 1 || m == 2);
+        usleep(200000);
+    }
     return NULL;
 }
 
