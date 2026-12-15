@@ -10,7 +10,7 @@ static int readMode(void) {
                                             encoding:NSUTF8StringEncoding
                                                error:NULL];
     int m = s ? s.intValue : 0;
-    return (m >= 0 && m <= 2) ? m : 0;
+    return (m >= 0 && m <= 3) ? m : 0;
 }
 
 static void writeMode(int m) {
@@ -57,13 +57,14 @@ static void writeMode(int m) {
     [self.view addSubview:[self buttonWithTitle:@"关闭（原版）" action:@selector(off:) y:230]];
     [self.view addSubview:[self buttonWithTitle:@"Miss → PERFECT" action:@selector(perfect:) y:320]];
     [self.view addSubview:[self buttonWithTitle:@"Miss → GOOD" action:@selector(good:) y:410]];
+    [self.view addSubview:[self buttonWithTitle:@"Good → PERFECT" action:@selector(good2perfect:) y:500]];
 
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(30, 520, self.view.bounds.size.width - 60, 80)];
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(30, 610, self.view.bounds.size.width - 60, 80)];
     hint.numberOfLines = 0;
     hint.textColor = [UIColor grayColor];
     hint.font = [UIFont systemFontOfSize:15];
     hint.textAlignment = NSTextAlignmentCenter;
-    hint.text = @"选完直接回游戏即可生效（Phigros 每 0.2 秒同步一次，Phira 每 0.5 秒同步一次）。\n需要游戏正在运行才看得见效果。";
+    hint.text = @"选完直接回游戏即可生效（Phigros 每 0.2 秒同步一次，Phira 每 0.5 秒同步一次）。\nGood → PERFECT 仅在 Phigros 生效；需要游戏正在运行。";
     [self.view addSubview:hint];
 
     [self refresh];
@@ -71,12 +72,17 @@ static void writeMode(int m) {
 
 - (void)refresh {
     int m = readMode();
-    self.status.text = m == 1 ? @"当前：Miss → PERFECT" : (m == 2 ? @"当前：Miss → GOOD" : @"当前：关闭（原版判定）");
+    NSString *st = @"当前：关闭（原版判定）";
+    if (m == 1) st = @"当前：Miss → PERFECT";
+    else if (m == 2) st = @"当前：Miss → GOOD";
+    else if (m == 3) st = @"当前：Good → PERFECT";
+    self.status.text = st;
 }
 
 - (void)off:(id)s { writeMode(0); [self refresh]; }
 - (void)perfect:(id)s { writeMode(1); [self refresh]; }
 - (void)good:(id)s { writeMode(2); [self refresh]; }
+- (void)good2perfect:(id)s { writeMode(3); [self refresh]; }
 
 @end
 
